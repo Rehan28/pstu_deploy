@@ -1,0 +1,29 @@
+{
+  "name": "pstu_inventory_management",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "server.cjs",
+  "scripts": {
+    "dev": "nodemon server.js",
+    "start": "node server.js",
+    "deploy": "node server.cjs",
+    "test": "node --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.20.1",
+    "multer": "^2.0.2",
+    "node-cron": "^4.2.1",
+    "nodemailer": "^10.2.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.11"
+  }
+}
