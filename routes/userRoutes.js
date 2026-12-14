@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import nodemailer from 'nodemailer';
 import { User } from '../models.js';
+import requireAuth from '../middleware/authMiddleware.js';
+import permissionMiddleware from '../middleware/permissionMiddleware.js';
 
 const router = express.Router();
 
@@ -12,7 +14,9 @@ let otpStore = {};
 // ----------------------------
 // CREATE USER & SEND EMAIL
 // ----------------------------
-router.post('/create', async (req, res) => {
+// Only a logged-in admin may create accounts (the first admin comes from
+// ADMIN_EMAIL / ADMIN_PASSWORD at startup, see config/initialAdmin.js).
+router.post('/create', requireAuth, permissionMiddleware(['admin']), async (req, res) => {
     try {
         const { name, email, password, role, phone_number, department_id, office_id } = req.body;
 

@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import connectDB from "./config/db.js";
+import ensureInitialAdmin from "./config/initialAdmin.js";
 import cors from "cors";
 import db from "./db/odm.js";
 import path from "path";
@@ -35,6 +36,8 @@ try {
   console.error(error.message);
   process.exit(1);
 }
+
+await ensureInitialAdmin();
 
 app.get("/api/health", (_req, res) => {
   const connected = db.connection.readyState === 1;
