@@ -18,8 +18,8 @@
     "dotenv": "^16.6.1",
     "express": "^5.1.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.20.1",
     "multer": "^2.0.2",
+    "mysql2": "^3.26.6",
     "node-cron": "^4.2.1",
     "nodemailer": "^10.2.1"
   },

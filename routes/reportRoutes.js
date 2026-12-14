@@ -1,7 +1,7 @@
 import express from 'express';
 import { Report } from '../models.js';  // Import the Report model
 
-import mongoose from 'mongoose'
+import mongoose from "../db/odm.js";
 import { StockIn, StockOut, DeadStock } from '../models.js'
 
 const router = express.Router();

@@ -1,5 +1,5 @@
 import express from "express";
-import mongoose from "mongoose";
+import mongoose from "../db/odm.js";
 import { CurrentStockOut } from "../models.js"; // Make sure model is exported
 
 const router = express.Router();
