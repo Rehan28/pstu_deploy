@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import connectDB from "./config/db.js";
 import cors from "cors";
-import mongoose from "mongoose";
+import db from "./db/odm.js";
 import path from "path";
 
 import { 
@@ -37,7 +37,7 @@ try {
 }
 
 app.get("/api/health", (_req, res) => {
-  const connected = mongoose.connection.readyState === 1;
+  const connected = db.connection.readyState === 1;
   res.status(connected ? 200 : 503).json({
     status: connected ? "ok" : "unavailable",
     db: connected ? "connected" : "disconnected",

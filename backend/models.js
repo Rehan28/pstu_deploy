@@ -1,4 +1,4 @@
-import mongoose from "mongoose";
+import mongoose from "./db/odm.js";
 
 const { Schema } = mongoose;
 
@@ -211,13 +211,23 @@ const reportSchema = new Schema(
 );
 
 /* ================== Blockchain (Block) Schema ================== */
+// Every field block_page.js writes must be listed: fields missing from a
+// schema are dropped on save, which used to discard hmac_signature and
+// make every block fail verification.
 const blockSchema = new Schema({
   index: Number,
   timestamp: String,
   transaction_type: String,
   data: Object,
+  event_type: String,
+  event_id: String,
+  collection_name: String,
+  payload: Object,
+  user_id: String,
   previous_hash: String,
   hash: String,
+  hmac_signature: String,
+  is_verified: Boolean,
 });
 
 /* ================== Model Exports ================== */

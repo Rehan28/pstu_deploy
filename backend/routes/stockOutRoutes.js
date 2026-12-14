@@ -1,5 +1,5 @@
 import express from 'express';
-import mongoose from "mongoose";   
+import mongoose from "../db/odm.js";
 import nodemailer from 'nodemailer';
 import { StockOut, User, Item } from '../models.js';
 

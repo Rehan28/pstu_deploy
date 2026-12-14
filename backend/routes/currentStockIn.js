@@ -1,5 +1,5 @@
 import express from "express";
-import mongoose from "mongoose";
+import mongoose from "../db/odm.js";
 import { CurrentStockIn } from "../models.js"; // Use CurrentStockIn model
 
 const router = express.Router();

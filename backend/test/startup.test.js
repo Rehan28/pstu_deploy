@@ -2,48 +2,70 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import mongoose from 'mongoose';
-import connectDB from '../config/db.js';
+import db from '../db/odm.js';
+import connectDB, { mysqlConfig } from '../config/db.js';
 
-test('database configuration rejects missing and blank URI before connecting', async (t) => {
-  const original = process.env.MONGO_URI;
-  t.after(() => original === undefined ? delete process.env.MONGO_URI : process.env.MONGO_URI = original);
-  const connect = t.mock.method(mongoose, 'connect', async () => {});
-  delete process.env.MONGO_URI;
-  await assert.rejects(connectDB(), /MONGO_URI is required/);
-  process.env.MONGO_URI = '   ';
-  await assert.rejects(connectDB(), /MONGO_URI is required/);
+const DB_VARS = [
+  'DATABASE_URL', 'MYSQL_URL', 'DB_HOST', 'MYSQL_HOST', 'DB_PORT', 'MYSQL_PORT', 'DB_USER', 'DB_USERNAME',
+  'MYSQL_USER', 'DB_PASSWORD', 'DB_PASS', 'MYSQL_PASSWORD', 'DB_NAME', 'DB_DATABASE', 'MYSQL_DATABASE',
+];
+
+function isolateEnv(t) {
+  const saved = Object.fromEntries(DB_VARS.map((k) => [k, process.env[k]]));
+  for (const k of DB_VARS) delete process.env[k];
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  });
+}
+
+const noDbEnv = Object.fromEntries(DB_VARS.map((k) => [k, '']));
+
+test('configuration is required before connecting', async (t) => {
+  isolateEnv(t);
+  const connect = t.mock.method(db, 'connect', async () => {});
+  await assert.rejects(connectDB(), /MySQL settings are required/);
+  process.env.DB_NAME = '   ';
+  process.env.DB_USER = 'u';
+  await assert.rejects(connectDB(), /MySQL settings are required/);
   assert.equal(connect.mock.callCount(), 0);
 });
 
-test('database reads the current environment and sanitizes driver failures', async (t) => {
-  const original = process.env.MONGO_URI;
-  t.after(() => original === undefined ? delete process.env.MONGO_URI : process.env.MONGO_URI = original);
-  const uri = 'mongodb://localhost:27017/startup_test';
-  process.env.MONGO_URI = ` ${uri} `;
-  const connect = t.mock.method(mongoose, 'connect', async () => {});
-  await connectDB();
-  assert.equal(connect.mock.calls[0].arguments[0], uri);
-  connect.mock.mockImplementation(async () => { throw new Error('sensitive-driver-detail'); });
-  await assert.rejects(connectDB(), (error) => {
-    assert.match(error.message, /MongoDB connection failed/);
-    assert.doesNotMatch(error.message, /sensitive-driver-detail|localhost/);
-    assert.equal(error.cause, undefined);
-    return true;
-  });
+test('reads a URL or separate variables from the current environment', (t) => {
+  isolateEnv(t);
+  process.env.DB_NAME = ' inv ';
+  process.env.DB_USER = 'u';
+  process.env.DB_PASSWORD = 'p';
+  assert.deepEqual(mysqlConfig(), { host: 'localhost', port: 3306, user: 'u', password: 'p', database: 'inv' });
+  process.env.MYSQL_HOST = 'db.example.test';
+  process.env.DB_PORT = '3307';
+  assert.equal(mysqlConfig().host, 'db.example.test');
+  assert.equal(mysqlConfig().port, 3307);
+  process.env.DATABASE_URL = ' mysql://u:p@h:3306/inv ';
+  assert.equal(mysqlConfig(), 'mysql://u:p@h:3306/inv');
 });
 
-test('incomplete URI fails safely with the real MongoDB parser', async (t) => {
-  const original = process.env.MONGO_URI;
-  t.after(() => original === undefined ? delete process.env.MONGO_URI : process.env.MONGO_URI = original);
-  process.env.MONGO_URI = 'mongodb+srv://';
-  await assert.rejects(connectDB(), /MongoDB connection failed/);
+test('driver failures are reported by code only', async (t) => {
+  isolateEnv(t);
+  process.env.DATABASE_URL = 'mysql://user:secret-password@localhost/inv';
+  const connect = t.mock.method(db, 'connect', async () => {
+    const err = new Error("Access denied for user 'user'@'localhost' (using password: YES) secret-password");
+    err.code = 'ER_ACCESS_DENIED_ERROR';
+    err.errno = 1045;
+    throw err;
+  });
+  await assert.rejects(connectDB(), (error) => {
+    assert.match(error.message, /MySQL connection failed \(ER_ACCESS_DENIED_ERROR \/ 1045\)/);
+    assert.doesNotMatch(error.message, /secret-password|Access denied/);
+    return true;
+  });
+  assert.equal(connect.mock.callCount(), 1);
+  assert.equal(connect.mock.calls[0].arguments[0], 'mysql://user:secret-password@localhost/inv');
 });
 
 test('missing configuration exits startup without listening or scheduling jobs', { timeout: 10000 }, async () => {
   const child = spawn(process.execPath, ['server.js'], {
     cwd: new URL('../', import.meta.url),
-    env: { ...process.env, MONGO_URI: '', DOTENV_CONFIG_PATH: '__nonexistent_test_env__' },
+    env: { ...process.env, ...noDbEnv, DOTENV_CONFIG_PATH: '__nonexistent_test_env__' },
   });
   let output = '';
   child.stdout.on('data', (data) => output += data);
@@ -53,21 +75,22 @@ test('missing configuration exits startup without listening or scheduling jobs',
     child.on('close', resolve);
   });
   assert.equal(code, 1);
-  assert.match(output, /MONGO_URI is required/);
+  assert.match(output, /MySQL settings are required/);
   assert.doesNotMatch(output, /Server running|Verification job started/);
 });
 
-test('startup waits for MongoDB and health tracks connection loss', { timeout: 15000 }, async (t) => {
+test('startup waits for the database and health tracks connection loss', { timeout: 15000 }, async (t) => {
   const child = spawn(process.execPath, ['--input-type=module', '--eval', `
-    import mongoose from 'mongoose';
+    import db, { MemoryStore } from './db/odm.js';
     import express from 'express';
     import cron from 'node-cron';
     import assert from 'node:assert/strict';
     let connected = false;
-    mongoose.connect = async () => {
+    const realConnect = db.connect;
+    db.connect = async () => {
       await new Promise(resolve => setTimeout(resolve, 50));
+      await realConnect({ store: new MemoryStore() });
       connected = true;
-      mongoose.connection.readyState = 1;
     };
     cron.schedule = () => { assert.equal(connected, true); };
     const listen = express.application.listen;
@@ -79,13 +102,13 @@ test('startup waits for MongoDB and health tracks connection loss', { timeout: 1
       return server;
     };
     process.on('message', () => {
-      mongoose.connection.readyState = 0;
+      db.connection.readyState = 0;
       process.send({ disconnected: true });
     });
     await import('./server.js');
   `], {
     cwd: new URL('../', import.meta.url),
-    env: { ...process.env, MONGO_URI: 'mongodb://localhost:27017/test', DOTENV_CONFIG_PATH: '__nonexistent_test_env__' },
+    env: { ...process.env, ...noDbEnv, DATABASE_URL: 'mysql://u:p@localhost/test', DOTENV_CONFIG_PATH: '__nonexistent_test_env__' },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   t.after(() => child.kill());
