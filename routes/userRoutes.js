@@ -93,7 +93,7 @@ router.post('/login', async (req, res) => {
         const isPasswordValid = await bcrypt.compare(password, user.password);
         if (!isPasswordValid) return res.status(400).json({ message: 'Invalid email or password' });
 
-        const token = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1h' });
+        const token = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '8h' });
         res.status(200).json({ token, user });
 
     } catch (err) {
@@ -157,7 +157,7 @@ router.get('/getByName/:name', async (req, res) => {
 // ----------------------------
 // UPDATE USER
 // ----------------------------
-router.put('/update/:id', async (req, res) => {
+router.put('/update/:id', permissionMiddleware(['admin']), async (req, res) => {
     try {
         const updatedUser = await User.findByIdAndUpdate(req.params.id, req.body, { new: true });
         if (!updatedUser) return res.status(404).json({ message: 'User not found' });
@@ -170,7 +170,7 @@ router.put('/update/:id', async (req, res) => {
 // ----------------------------
 // DELETE USER
 // ----------------------------
-router.delete('/delete/:id', async (req, res) => {
+router.delete('/delete/:id', permissionMiddleware(['admin']), async (req, res) => {
     try {
         const user = await User.findByIdAndDelete(req.params.id);
         if (!user) return res.status(404).json({ message: 'User not found' });
@@ -224,7 +224,15 @@ router.post("/verify-password-otp", (req, res) => {
         const { otp: storedOtp, expireTime } = otpStore[email];
 
         if (Date.now() > expireTime) return res.status(400).json({ message: "OTP expired" });
-        if (otp !== storedOtp) return res.status(400).json({ message: "Invalid OTP" });
+        if (otp !== storedOtp) {
+            // Five wrong guesses use up the code, so it cannot be brute-forced.
+            otpStore[email].attempts = (otpStore[email].attempts || 0) + 1;
+            if (otpStore[email].attempts >= 5) {
+                delete otpStore[email];
+                return res.status(400).json({ message: "Too many wrong codes. Please request a new OTP." });
+            }
+            return res.status(400).json({ message: "Invalid OTP" });
+        }
 
         otpStore[email].verified = true;
         res.status(200).json({ message: "OTP verified" });
@@ -239,6 +247,10 @@ router.post("/update-password", async (req, res) => {
     try {
         const { email, new_password } = req.body;
         if (!otpStore[email] || !otpStore[email].verified) return res.status(400).json({ message: "OTP verification required" });
+        if (Date.now() > otpStore[email].expireTime) {
+            delete otpStore[email];
+            return res.status(400).json({ message: "OTP expired" });
+        }
 
         const hashedPassword = await bcrypt.hash(new_password, 10);
         await User.findOneAndUpdate({ email }, { password: hashedPassword });
