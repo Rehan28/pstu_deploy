@@ -1,0 +1,42 @@
+name: Publish Backend to cPanel Deploy Branch
+
+# Copies backend/ to the root of the 'backend-deploy' branch, so cPanel's
+# Node.js deploy finds package.json and server.cjs at the repository root.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-deploy.yml'
+  workflow_dispatch: # Allows manual trigger from GitHub UI
+
+permissions:
+  contents: write
+
+jobs:
+  publish-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Prepare Backend Files
+        run: |
+          mkdir -p deploy-out
+          cp -R backend/. deploy-out/
+          rm -rf deploy-out/node_modules deploy-out/test deploy-out/.env deploy-out/RENDER_DEPLOY.md
+          # Upload routes write to uploads/ and fail if it is missing.
+          mkdir -p deploy-out/uploads
+          touch deploy-out/uploads/.gitkeep
+
+      - name: Publish to 'backend-deploy' Branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./deploy-out
+          publish_branch: backend-deploy
+          keep_files: false
+          enable_jekyll: true # don't add a .nojekyll file
+          user_name: 'github-actions[bot]'
+          user_email: 'github-actions[bot]@users.noreply.github.com'
