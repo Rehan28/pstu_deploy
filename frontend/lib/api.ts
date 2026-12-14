@@ -3,7 +3,9 @@
 export const API_ORIGIN = (
   process.env.NEXT_PUBLIC_API_URL ||
   // "https://pstu-inventory-management-system-with-ywv1.onrender.com"
-  "https://api.stock.pstu.ac.bd"
+  // The API is served under the site itself (https://stock.pstu.ac.bd/api/...),
+  // so the browser makes same-origin calls.
+  "https://stock.pstu.ac.bd"
 ).replace(/\/+$/, "")
 
 // All backend endpoints live here. Pages import API_ROUTES instead of building URLs.
@@ -51,7 +53,7 @@ export const API_ROUTES = {
     update: (id: string | number) => `${API_ORIGIN}/api/departments/update/${encodeURIComponent(id)}`,
   },
   files: {
-    upload: (filename: string | number) => `${API_ORIGIN}/uploads/${encodeURIComponent(filename)}`,
+    upload: (filename: string | number) => `${API_ORIGIN}/api/uploads/${encodeURIComponent(filename)}`,
   },
   items: {
     create: `${API_ORIGIN}/api/items/create`,

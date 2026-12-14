@@ -7,7 +7,7 @@ import db, { MemoryStore } from '../db/odm.js';
 import * as routes from '../routes/index.js';
 import { blockchainRoutes } from '../block_page.js';
 import ensureInitialAdmin from '../config/initialAdmin.js';
-import { apiAuthGate } from '../middleware/authMiddleware.js';
+import { apiAuthGate, withApiPrefix } from '../middleware/authMiddleware.js';
 
 let server;
 let base;
@@ -19,6 +19,7 @@ before(async () => {
   nodemailer.createTransport = () => ({ sendMail: async (m) => { sent.push(m); return {}; } });
   await db.connect({ store: new MemoryStore() });
   const app = express();
+  app.use(withApiPrefix);
   app.use(express.json());
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
   app.use('/api', apiAuthGate);
@@ -202,4 +203,18 @@ test('OTP reset: five wrong codes use up the OTP', async () => {
   // the real code no longer works either
   assert.equal((await call('POST', '/users/verify-password-otp', { email, otp }, null)).body.message, 'OTP not requested');
   assert.equal((await call('POST', '/users/update-password', { email, new_password: 'hacked' }, null)).status, 400);
+});
+
+test('routes answer with or without the /api prefix (host may strip it)', async () => {
+  const root = base.replace(/\/api$/, '');
+  const login = (path) => fetch(root + path, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@example.test', password: 'pw123456' }),
+  });
+  assert.equal((await login('/api/users/login')).status, 200);
+  assert.equal((await login('/users/login')).status, 200); // still public without the prefix
+  assert.equal((await fetch(root + '/health')).status, 200);
+  assert.equal((await fetch(root + '/departments/get')).status, 401); // still guarded without the prefix
+  const ok = await fetch(root + '/departments/get', { headers: { authorization: `Bearer ${adminToken}` } });
+  assert.equal(ok.status, 200);
 });

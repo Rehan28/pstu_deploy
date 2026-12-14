@@ -25,7 +25,7 @@ jobs:
 
       - name: Install & Build Static Frontend
         env:
-          NEXT_PUBLIC_API_URL: "https://api.stock.pstu.ac.bd"
+          NEXT_PUBLIC_API_URL: "https://stock.pstu.ac.bd"
         run: |
           cd frontend
           npm ci --legacy-peer-deps

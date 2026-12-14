@@ -27,9 +27,19 @@ export const PUBLIC_API_PATHS = new Set([
 // Mounted on /api: every route needs a login except PUBLIC_API_PATHS (and
 // CORS preflight requests, which browsers send without credentials).
 export const apiAuthGate = (req, res, next) => {
-  const path = req.originalUrl.split('?')[0].replace(/\/+$/, '');
+  const path = (req.baseUrl + req.path).replace(/\/+$/, '');
   if (req.method === 'OPTIONS' || PUBLIC_API_PATHS.has(path)) return next();
   return requireAuth(req, res, next);
+};
+
+// The app is served under https://stock.pstu.ac.bd/api, beside the static
+// website, so the browser calls it on the site's own address (no CORS
+// preflight for the host's bot check to block). Depending on the host, the
+// app sees "/api/users/login" or, with the base path stripped, "/users/login";
+// this puts the prefix back so the routes below match either way.
+export const withApiPrefix = (req, _res, next) => {
+  if (!/^\/(api|uploads)(\/|\?|$)/.test(req.url)) req.url = '/api' + (req.url === '/' ? '' : req.url);
+  next();
 };
 
 export default requireAuth;
