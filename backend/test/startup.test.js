@@ -3,11 +3,11 @@ import { test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import db from '../db/odm.js';
-import connectDB, { mysqlConfig } from '../config/db.js';
+import connectDB, { mysqlConfig, connectionTargets } from '../config/db.js';
 
 const DB_VARS = [
   'DATABASE_URL', 'MYSQL_URL', 'DB_HOST', 'MYSQL_HOST', 'DB_PORT', 'MYSQL_PORT', 'DB_USER', 'DB_USERNAME',
-  'MYSQL_USER', 'DB_PASSWORD', 'DB_PASS', 'MYSQL_PASSWORD', 'DB_NAME', 'DB_DATABASE', 'MYSQL_DATABASE',
+  'MYSQL_USER', 'DB_PASSWORD', 'DB_PASS', 'MYSQL_PASSWORD', 'DB_NAME', 'DB_DATABASE', 'MYSQL_DATABASE', 'DB_SOCKET', 'MYSQL_SOCKET',
 ];
 
 function isolateEnv(t) {
@@ -54,12 +54,38 @@ test('driver failures are reported by code only', async (t) => {
     throw err;
   });
   await assert.rejects(connectDB(), (error) => {
-    assert.match(error.message, /MySQL connection failed \(ER_ACCESS_DENIED_ERROR \/ 1045\)/);
+    assert.match(error.message, /MySQL connection failed \(DATABASE_URL: ER_ACCESS_DENIED_ERROR \/ 1045\)/);
     assert.doesNotMatch(error.message, /secret-password|Access denied/);
     return true;
   });
   assert.equal(connect.mock.callCount(), 1);
   assert.equal(connect.mock.calls[0].arguments[0], 'mysql://user:secret-password@localhost/inv');
+});
+
+test('local hosts try the socket, then 127.0.0.1; remote hosts are used as given', (t) => {
+  isolateEnv(t);
+  const base = { host: 'localhost', port: 3306, user: 'u', password: 'p', database: 'd' };
+  const labels = (cfg, exists) => connectionTargets(cfg, exists).map((x) => x.label);
+  assert.deepEqual(labels(base, (p) => p === '/var/lib/mysql/mysql.sock'), ['socket /var/lib/mysql/mysql.sock', '127.0.0.1:3306']);
+  assert.deepEqual(labels(base, () => false), ['127.0.0.1:3306']);
+  assert.equal(connectionTargets(base, () => false)[0].config.host, '127.0.0.1');
+  assert.deepEqual(labels({ ...base, host: 'db.example.test' }, () => true), ['db.example.test:3306']);
+  process.env.DB_SOCKET = '/custom.sock';
+  assert.deepEqual(labels(base, () => false), ['socket /custom.sock']);
+});
+
+test('connection tries each local target and stops on credential errors', async (t) => {
+  isolateEnv(t);
+  Object.assign(process.env, { DB_NAME: 'd', DB_USER: 'u', DB_PASSWORD: 'p' });
+  const tried = [];
+  t.mock.method(db, 'connect', async (cfg) => {
+    tried.push(cfg.socketPath || cfg.host);
+    const err = new Error('nope');
+    err.code = cfg.host === '127.0.0.1' ? 'ER_ACCESS_DENIED_ERROR' : 'ECONNREFUSED';
+    throw err;
+  });
+  await assert.rejects(connectDB(), /127\.0\.0\.1:3306: ER_ACCESS_DENIED_ERROR/);
+  assert.equal(tried.at(-1), '127.0.0.1');
 });
 
 test('missing configuration exits startup without listening or scheduling jobs', { timeout: 10000 }, async () => {
