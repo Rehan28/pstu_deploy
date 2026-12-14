@@ -6,6 +6,7 @@ import nodemailer from 'nodemailer';
 import db, { MemoryStore } from '../db/odm.js';
 import * as routes from '../routes/index.js';
 import { blockchainRoutes } from '../block_page.js';
+import ensureInitialAdmin from '../config/initialAdmin.js';
 
 let server;
 let base;
@@ -34,10 +35,10 @@ before(async () => {
 
 after(() => server?.close());
 
-async function call(method, path, body) {
+async function call(method, path, body, token) {
   const res = await fetch(base + path, {
     method,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: res.status, body: await res.json().catch(() => null) };
@@ -63,21 +64,47 @@ test('departments CRUD keeps Mongo-style _id responses', async () => {
   assert.equal(r.status, 404);
 });
 
-test('user create, login with bcrypt hash, and lookups', async () => {
-  let r = await call('POST', '/users/create', { name: 'Admin', email: 'admin@example.test', password: 'pw123456', role: 'admin', phone_number: '01700000000' });
-  assert.ok(r.status === 201 || r.status === 200, JSON.stringify(r.body));
-  r = await call('POST', '/users/login', { email: 'admin@example.test', password: 'pw123456' });
+test('first admin comes from ADMIN_EMAIL/ADMIN_PASSWORD, once', async (t) => {
+  t.after(() => { delete process.env.ADMIN_EMAIL; delete process.env.ADMIN_PASSWORD; });
+  assert.equal(await ensureInitialAdmin(), null); // no variables: nothing happens
+  process.env.ADMIN_EMAIL = ' admin@example.test ';
+  process.env.ADMIN_PASSWORD = 'pw123456';
+  const admin = await ensureInitialAdmin();
+  assert.equal(admin.email, 'admin@example.test');
+  assert.equal(admin.role, 'admin');
+  assert.notEqual(admin.password, 'pw123456');
+  process.env.ADMIN_EMAIL = 'second@example.test';
+  assert.equal(await ensureInitialAdmin(), null); // an admin exists: no second one
+});
+
+test('login works and only an admin can create users', async () => {
+  let r = await call('POST', '/users/login', { email: 'admin@example.test', password: 'pw123456' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.ok(r.body.token);
+  const adminToken = r.body.token;
+  assert.ok(adminToken);
   r = await call('POST', '/users/login', { email: 'admin@example.test', password: 'wrong' });
   assert.equal(r.status, 400);
+
+  const staff = { name: 'Staff', email: 'staff@example.test', password: 'pw654321', role: 'staff', office_id: 'aaaaaaaaaaaaaaaaaaaaaaaa', phone_number: '01800000000' };
+  r = await call('POST', '/users/create', staff);
+  assert.equal(r.status, 401, 'no token');
+  r = await call('POST', '/users/create', staff, 'not-a-real-token');
+  assert.equal(r.status, 401, 'bad token');
+  r = await call('POST', '/users/create', staff, adminToken);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+
+  r = await call('POST', '/users/login', { email: 'staff@example.test', password: 'pw654321' });
+  const staffToken = r.body.token;
+  r = await call('POST', '/users/create', { ...staff, email: 'x@example.test', role: 'admin' }, staffToken);
+  assert.equal(r.status, 403, 'non-admin token');
+
   r = await call('GET', '/users/get');
-  assert.equal(r.body.length, 1);
-  assert.notEqual(r.body[0].password, 'pw123456');
+  assert.equal(r.body.length, 2);
+  assert.ok(r.body.every((u) => !['pw123456', 'pw654321'].includes(u.password)));
 });
 
 test('stock in, duplicate invoice, item stats and blockchain chain', async () => {
-  const user = (await call('GET', '/users/get')).body[0];
+  const user = (await call('GET', '/users/get')).body.find((u) => u.role === 'admin');
   const cat = (await call('POST', '/categories/create', { name: 'Stationery' })).body;
   const catId = cat._id ?? cat.data?._id ?? cat.category?._id;
   let r = await call('POST', '/items/create', { name: 'Pen', category_id: catId, unit: 'pcs' });
@@ -114,7 +141,7 @@ test('stock in, duplicate invoice, item stats and blockchain chain', async () =>
 });
 
 test('current stock create then increment uses findOne + save', async () => {
-  const user = (await call('GET', '/users/get')).body[0];
+  const user = (await call('GET', '/users/get')).body.find((u) => u.role === 'admin');
   const item = (await call('GET', '/items/get')).body[0];
   const body = {
     user_id: user._id, department_id: 'd', item_id: item._id, supplier_id: 's',

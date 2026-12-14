@@ -63,6 +63,8 @@ export default function LoginPage() {
         }
 
         localStorage.setItem("userId", userId)
+        // Sent as "Authorization: Bearer <token>" to admin-only API routes.
+        localStorage.setItem("token", data.token)
         localStorage.setItem("userRole", data.user.role)
         localStorage.setItem("userName", data.user.name)
         localStorage.setItem("userEmail", email)

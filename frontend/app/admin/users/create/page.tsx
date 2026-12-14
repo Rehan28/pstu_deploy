@@ -135,6 +135,8 @@ export default function CreateUser() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          // Creating users needs an admin login token.
+          Authorization: `Bearer ${localStorage.getItem("token") ?? ""}`,
         },
         body: JSON.stringify({
           name: formData.name,
