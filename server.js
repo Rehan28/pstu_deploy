@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import connectDB from "./config/db.js";
 import ensureInitialAdmin from "./config/initialAdmin.js";
-import { apiAuthGate } from "./middleware/authMiddleware.js";
+import { apiAuthGate, withApiPrefix } from "./middleware/authMiddleware.js";
 import cors from "cors";
 import db from "./db/odm.js";
 import path from "path";
@@ -40,6 +40,8 @@ try {
 
 await ensureInitialAdmin();
 
+app.use(withApiPrefix);
+
 app.get("/api/health", (_req, res) => {
   const connected = db.connection.readyState === 1;
   res.status(connected ? 200 : 503).json({
@@ -48,7 +50,9 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
+// Uploaded images stay public (shown with <img>); /api/uploads is the path
+// under the site address, /uploads the older one.
+app.use(["/api/uploads", "/uploads"], express.static(path.join(process.cwd(), "uploads")));
 
 const corsOptions = process.env.CORS_ORIGIN
   ? {
