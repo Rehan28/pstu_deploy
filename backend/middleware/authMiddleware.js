@@ -16,4 +16,20 @@ const requireAuth = (req, res, next) => {
   }
 };
 
+// API paths anyone may call: logging in and the forgot-password steps.
+export const PUBLIC_API_PATHS = new Set([
+  '/api/users/login',
+  '/api/users/request-password-otp',
+  '/api/users/verify-password-otp',
+  '/api/users/update-password',
+]);
+
+// Mounted on /api: every route needs a login except PUBLIC_API_PATHS (and
+// CORS preflight requests, which browsers send without credentials).
+export const apiAuthGate = (req, res, next) => {
+  const path = req.originalUrl.split('?')[0].replace(/\/+$/, '');
+  if (req.method === 'OPTIONS' || PUBLIC_API_PATHS.has(path)) return next();
+  return requireAuth(req, res, next);
+};
+
 export default requireAuth;

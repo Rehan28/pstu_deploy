@@ -7,9 +7,11 @@ import db, { MemoryStore } from '../db/odm.js';
 import * as routes from '../routes/index.js';
 import { blockchainRoutes } from '../block_page.js';
 import ensureInitialAdmin from '../config/initialAdmin.js';
+import { apiAuthGate } from '../middleware/authMiddleware.js';
 
 let server;
 let base;
+let adminToken;
 const sent = [];
 
 before(async () => {
@@ -18,6 +20,8 @@ before(async () => {
   await db.connect({ store: new MemoryStore() });
   const app = express();
   app.use(express.json());
+  app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+  app.use('/api', apiAuthGate);
   app.use('/api/departments', routes.departmentRoutes);
   app.use('/api/suppliers', routes.supplierRoutes);
   app.use('/api/items', routes.itemRoutes);
@@ -31,11 +35,18 @@ before(async () => {
   server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}/api`;
+  // First admin, as on a fresh server, then a token for the tests.
+  process.env.ADMIN_EMAIL = ' admin@example.test ';
+  process.env.ADMIN_PASSWORD = 'pw123456';
+  await ensureInitialAdmin();
+  delete process.env.ADMIN_EMAIL;
+  delete process.env.ADMIN_PASSWORD;
+  adminToken = (await call('POST', '/users/login', { email: 'admin@example.test', password: 'pw123456' }, null)).body.token;
 });
 
 after(() => server?.close());
 
-async function call(method, path, body, token) {
+async function call(method, path, body, token = adminToken) {
   const res = await fetch(base + path, {
     method,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
@@ -67,40 +78,63 @@ test('departments CRUD keeps Mongo-style _id responses', async () => {
 test('first admin comes from ADMIN_EMAIL/ADMIN_PASSWORD, once', async (t) => {
   t.after(() => { delete process.env.ADMIN_EMAIL; delete process.env.ADMIN_PASSWORD; });
   assert.equal(await ensureInitialAdmin(), null); // no variables: nothing happens
-  process.env.ADMIN_EMAIL = ' admin@example.test ';
-  process.env.ADMIN_PASSWORD = 'pw123456';
-  const admin = await ensureInitialAdmin();
-  assert.equal(admin.email, 'admin@example.test');
-  assert.equal(admin.role, 'admin');
-  assert.notEqual(admin.password, 'pw123456');
   process.env.ADMIN_EMAIL = 'second@example.test';
+  process.env.ADMIN_PASSWORD = 'pw';
   assert.equal(await ensureInitialAdmin(), null); // an admin exists: no second one
+  const users = (await call('GET', '/users/get')).body;
+  assert.deepEqual(users.map((u) => [u.email, u.role]), [['admin@example.test', 'admin']]);
+});
+
+test('every API route needs a login except health, login and password reset', async () => {
+  assert.equal((await call('GET', '/health', null, null)).status, 200);
+  for (const [method, path] of [['GET', '/departments/get'], ['GET', '/users/get'], ['POST', '/items/create'],
+    ['DELETE', '/departments/delete/aaaaaaaaaaaaaaaaaaaaaaaa'], ['GET', '/blockchain/chain'], ['GET', '/stockins/get']]) {
+    const r = await call(method, path, method === 'GET' ? undefined : {}, null);
+    assert.equal(r.status, 401, `${method} ${path}`);
+  }
+  assert.equal((await call('GET', '/departments/get', null, 'forged.token.value')).status, 401);
+  assert.equal((await call('POST', '/users/login', { email: 'nobody@example.test', password: 'x' }, null)).status, 400);
+  assert.equal((await call('POST', '/users/request-password-otp', { email: 'nobody@example.test' }, null)).status, 404);
+});
+
+test('password hashes never appear in responses', async () => {
+  const login = await call('POST', '/users/login', { email: 'admin@example.test', password: 'pw123456' }, null);
+  assert.equal(login.body.user.password, undefined);
+  assert.ok(login.body.user._id);
+  for (const u of (await call('GET', '/users/get')).body) assert.equal(u.password, undefined);
+  const id = login.body.user._id;
+  assert.equal((await call('GET', `/users/get/${id}`)).body.password, undefined);
 });
 
 test('login works and only an admin can create users', async () => {
-  let r = await call('POST', '/users/login', { email: 'admin@example.test', password: 'pw123456' });
+  let r = await call('POST', '/users/login', { email: 'admin@example.test', password: 'pw123456' }, null);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const adminToken = r.body.token;
-  assert.ok(adminToken);
-  r = await call('POST', '/users/login', { email: 'admin@example.test', password: 'wrong' });
+  assert.ok(r.body.token);
+  r = await call('POST', '/users/login', { email: 'admin@example.test', password: 'wrong' }, null);
   assert.equal(r.status, 400);
 
   const staff = { name: 'Staff', email: 'staff@example.test', password: 'pw654321', role: 'staff', office_id: 'aaaaaaaaaaaaaaaaaaaaaaaa', phone_number: '01800000000' };
-  r = await call('POST', '/users/create', staff);
+  r = await call('POST', '/users/create', staff, null);
   assert.equal(r.status, 401, 'no token');
   r = await call('POST', '/users/create', staff, 'not-a-real-token');
   assert.equal(r.status, 401, 'bad token');
   r = await call('POST', '/users/create', staff, adminToken);
   assert.equal(r.status, 201, JSON.stringify(r.body));
 
-  r = await call('POST', '/users/login', { email: 'staff@example.test', password: 'pw654321' });
+  r = await call('POST', '/users/login', { email: 'staff@example.test', password: 'pw654321' }, null);
   const staffToken = r.body.token;
   r = await call('POST', '/users/create', { ...staff, email: 'x@example.test', role: 'admin' }, staffToken);
   assert.equal(r.status, 403, 'non-admin token');
+  const staffId = (await call('GET', '/users/get')).body.find((u) => u.role === 'staff')._id;
+  assert.equal((await call('PUT', `/users/update/${staffId}`, { role: 'admin' }, staffToken)).status, 403);
+  assert.equal((await call('DELETE', `/users/delete/${staffId}`, null, staffToken)).status, 403);
+  assert.equal((await call('POST', '/blockchain/force-verify', {}, staffToken)).status, 403);
+  // staff can still use ordinary routes
+  assert.equal((await call('GET', '/items/get', null, staffToken)).status, 200);
 
   r = await call('GET', '/users/get');
   assert.equal(r.body.length, 2);
-  assert.ok(r.body.every((u) => !['pw123456', 'pw654321'].includes(u.password)));
+  assert.ok(r.body.every((u) => u.password === undefined));
 });
 
 test('stock in, duplicate invoice, item stats and blockchain chain', async () => {
@@ -153,4 +187,19 @@ test('current stock create then increment uses findOne + save', async () => {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.data.quantity, 6);
   assert.equal(r.body.data.total_price, 12);
+});
+
+test('OTP reset: five wrong codes use up the OTP', async () => {
+  sent.length = 0;
+  const email = 'admin@example.test';
+  assert.equal((await call('POST', '/users/request-password-otp', { email }, null)).status, 200);
+  const otp = sent.at(-1).text.match(/\d{6}/)[0];
+  const wrong = otp === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await call('POST', '/users/verify-password-otp', { email, otp: wrong }, null)).body.message, 'Invalid OTP');
+  }
+  assert.match((await call('POST', '/users/verify-password-otp', { email, otp: wrong }, null)).body.message, /Too many/);
+  // the real code no longer works either
+  assert.equal((await call('POST', '/users/verify-password-otp', { email, otp }, null)).body.message, 'OTP not requested');
+  assert.equal((await call('POST', '/users/update-password', { email, new_password: 'hacked' }, null)).status, 400);
 });

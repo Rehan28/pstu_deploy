@@ -4,6 +4,7 @@ import crypto from "crypto";
 import nodemailer from "nodemailer";
 import cron from "node-cron";
 import express from "express";
+import permissionMiddleware from "./middleware/permissionMiddleware.js";
 
 // ========================== BLOCKCHAIN CORE ==========================
 class BlockchainCore {
@@ -295,7 +296,7 @@ blockchainRoutes.get("/audit/:event_id", async (req, res) => {
   }
 });
 
-blockchainRoutes.post("/force-verify", async (req, res) => {
+blockchainRoutes.post("/force-verify", permissionMiddleware(["admin"]), async (req, res) => {
   try {
     const result = await blockchain.verifyChain();
     if (!result.isValid) await sendTamperAlert(result.tamperedBlocks);

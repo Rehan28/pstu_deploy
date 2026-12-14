@@ -134,6 +134,7 @@ export function AdminSidebar() {
   }, [])
 
   const handleLogout = () => {
+    localStorage.removeItem("token")
     localStorage.removeItem("userRole")
     localStorage.removeItem("userName")
     localStorage.removeItem("userEmail")

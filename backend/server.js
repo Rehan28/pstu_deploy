@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import connectDB from "./config/db.js";
 import ensureInitialAdmin from "./config/initialAdmin.js";
+import { apiAuthGate } from "./middleware/authMiddleware.js";
 import cors from "cors";
 import db from "./db/odm.js";
 import path from "path";
@@ -59,6 +60,9 @@ const corsOptions = process.env.CORS_ORIGIN
   : {};
 app.use(cors(corsOptions));
 app.use(express.json());
+
+// Every API route below needs a login token, except login and password reset.
+app.use("/api", apiAuthGate);
 
 app.use("/api/departments", departmentRoutes);
 app.use("/api/offices", officeRoutes);

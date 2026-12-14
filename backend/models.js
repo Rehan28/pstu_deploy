@@ -237,6 +237,11 @@ export const Supplier = mongoose.model("Supplier", supplierSchema);
 export const Category = mongoose.model("Category", categorySchema);
 export const Item = mongoose.model("Item", itemSchema);
 export const User = mongoose.model("User", userSchema);
+// Never send password hashes in API responses (login, user lists, lookups).
+User.prototype.toJSON = function toJSON() {
+  const { password, ...rest } = this.toObject();
+  return rest;
+};
 export const StockIn = mongoose.model("StockIn", stockInSchema);
 export const CurrentStockIn = mongoose.model("CurrentStockIn", currentStockInSchema);
 export const StockOut = mongoose.model("StockOut", stockOutSchema);
