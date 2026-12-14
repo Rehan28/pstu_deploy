@@ -218,3 +218,29 @@ test('routes answer with or without the /api prefix (host may strip it)', async 
   const ok = await fetch(root + '/departments/get', { headers: { authorization: `Bearer ${adminToken}` } });
   assert.equal(ok.status, 200);
 });
+
+test('a failed welcome email still creates the user, and duplicates get 409', async () => {
+  const original = nodemailer.createTransport;
+  nodemailer.createTransport = () => ({ sendMail: async () => { const e = new Error('Connection timeout'); e.code = 'ETIMEDOUT'; throw e; } });
+  const quietError = console.error;
+  console.error = () => {};
+  try {
+    const teacher = { name: 'Teacher', email: 'Teacher@Example.test', password: 'pw111111', role: 'teacher', department_id: 'bbbbbbbbbbbbbbbbbbbbbbbb', phone_number: '01700000000' };
+    let r = await call('POST', '/users/create', teacher);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.emailSent, false);
+    assert.equal(r.body.user.password, undefined);
+
+    r = await call('POST', '/users/create', { ...teacher, email: 'teacher@example.test' });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+
+    r = await call('POST', '/users/create', { ...teacher, email: 'new@example.test', name: '' });
+    assert.equal(r.status, 400);
+
+    r = await call('POST', '/users/login', { email: 'teacher@example.test', password: 'pw111111' }, null);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  } finally {
+    nodemailer.createTransport = original;
+    console.error = quietError;
+  }
+});

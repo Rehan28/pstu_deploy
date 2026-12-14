@@ -18,7 +18,12 @@ let otpStore = {};
 // ADMIN_EMAIL / ADMIN_PASSWORD at startup, see config/initialAdmin.js).
 router.post('/create', requireAuth, permissionMiddleware(['admin']), async (req, res) => {
     try {
-        const { name, email, password, role, phone_number, department_id, office_id } = req.body;
+        const { name, password, role, phone_number, department_id, office_id } = req.body;
+        const email = String(req.body.email || '').trim().toLowerCase();
+
+        if (!name || !email || !password || !role) {
+            return res.status(400).json({ message: 'Name, email, password and role are required' });
+        }
 
         if (role === 'teacher' && !department_id) {
             return res.status(400).json({ message: 'Department ID is required for teachers' });
@@ -30,6 +35,12 @@ router.post('/create', requireAuth, permissionMiddleware(['admin']), async (req,
 
         if (!phone_number) {
             return res.status(400).json({ message: 'Phone number is required' });
+        }
+
+        const escaped = email.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+        const existing = await User.findOne({ email: new RegExp('^' + escaped + '$', 'i') });
+        if (existing) {
+            return res.status(409).json({ message: 'A user with this email already exists' });
         }
 
         const hashedPassword = await bcrypt.hash(password, 10);
@@ -46,37 +57,49 @@ router.post('/create', requireAuth, permissionMiddleware(['admin']), async (req,
 
         await user.save();
 
-        // Send success email
-        const transporter = nodemailer.createTransport({
-            service: "gmail",
-            auth: {
-                user: process.env.EMAIL_USER,
-                pass: process.env.EMAIL_PASS,
-            },
-        });
+        // The account exists from here on: a failed welcome email must not
+        // turn this into an error (the admin would retry and hit a duplicate).
+        let emailSent = true;
+        try {
+            const transporter = nodemailer.createTransport({
+                service: "gmail",
+                auth: {
+                    user: process.env.EMAIL_USER,
+                    pass: process.env.EMAIL_PASS,
+                },
+            });
 
-        await transporter.sendMail({
-            from: process.env.EMAIL_USER,
-            to: email,
-            subject: "Account Created Successfully",
-            text: `Hello ${name}, Your account has been successfully created by PSTU Inventory Management System.`,
-            html: `
-                <h2>Hello, ${name}</h2>
-                <p>Your account has been <strong>successfully created</strong> by <strong>PSTU Inventory Management System</strong>.</p>
-                <p><strong>Email:</strong> ${email}</p>
-                <p><strong>Role:</strong> ${role}</p>
-                <br>
-                <p>You can now log in and start using the system.</p>
-                <br>
-                <p style="color: gray; font-size: 12px;">
-                    This is an automated message from PSTU Inventory Management System.
-                </p>
-            `
-        });
+            await transporter.sendMail({
+                from: process.env.EMAIL_USER,
+                to: email,
+                subject: "Account Created Successfully",
+                text: `Hello ${name}, Your account has been successfully created by PSTU Inventory Management System.`,
+                html: `
+                    <h2>Hello, ${name}</h2>
+                    <p>Your account has been <strong>successfully created</strong> by <strong>PSTU Inventory Management System</strong>.</p>
+                    <p><strong>Email:</strong> ${email}</p>
+                    <p><strong>Role:</strong> ${role}</p>
+                    <br>
+                    <p>You can now log in and start using the system.</p>
+                    <br>
+                    <p style="color: gray; font-size: 12px;">
+                        This is an automated message from PSTU Inventory Management System.
+                    </p>
+                `
+            });
+        } catch (mailErr) {
+            emailSent = false;
+            console.error(`[users/create] welcome email failed: ${mailErr.code || ''} ${mailErr.message}`);
+        }
 
-        res.status(201).json({ message: "Account created and email sent", user });
+        res.status(201).json({
+            message: emailSent ? "Account created and email sent" : "Account created, but the welcome email could not be sent",
+            emailSent,
+            user,
+        });
 
     } catch (err) {
+        console.error(`[users/create] ${err.name}: ${err.message}`);
         res.status(400).json({ message: err.message });
     }
 });
